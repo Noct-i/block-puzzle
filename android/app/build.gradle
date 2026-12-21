@@ -1,0 +1,42 @@
+plugins {
+    id "com.android.application"
+}
+
+def gameRoot = rootProject.projectDir.parentFile
+def generatedGameAssets = layout.buildDirectory.dir("generated/gameAssets")
+
+tasks.register("copyGameAssets", Sync) {
+    from(gameRoot) {
+        include "index.html"
+        include "utopia.html"
+        include "bin.js"
+        include "game-i18n.js"
+        include "messages.js"
+        include "favicon.png"
+        include "apple-touch-icon.png"
+        include "og.png"
+        include "joy-36-c63b2f.mp3"
+    }
+    into(generatedGameAssets)
+}
+
+android {
+    namespace "com.nocti.blockpuzzle"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.nocti.blockpuzzle"
+        minSdk 23
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    sourceSets {
+        main.assets.srcDir(generatedGameAssets)
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("copyGameAssets")
+}
