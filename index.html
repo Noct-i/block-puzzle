@@ -266,6 +266,11 @@ html:lang(zh){font-family:system-ui,sans-serif}
 @media (prefers-reduced-motion:reduce){
  #fold,#fold.open #peek,#fold.arrive,#fold.pulling{transition:none;animation:none}
 }
+@supports not (inset: 0) {
+  body, main, #scene, #fade, .dialog, .effects-options input, #otherWorld, #otherWorld iframe, #fxLines {
+    top: 0; right: 0; bottom: 0; left: 0;
+  }
+}
 </style>
 </head>
 <body>

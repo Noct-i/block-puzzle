@@ -249,6 +249,11 @@ h1 .all{box-shadow:0 1.5px 0 #13773f}
 @media(max-width:390px){header.long-level .logo{display:none}}
 @media(max-width:355px){header.long-level .brand h1 span:first-child{display:none}}
 header.long-level #levelLabel{white-space:nowrap}
+@supports not (inset: 0) {
+  body, main, #scene, #fade, .dialog {
+    top: 0; right: 0; bottom: 0; left: 0;
+  }
+}
 </style>
 </head>
 <body>
