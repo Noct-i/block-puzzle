@@ -15900,9 +15900,16 @@ function resize() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(w, h, false);
   camera.aspect = w / h;
   if (G.pieces.length && !BINW?.entering) {
+    const wasPortrait=G.layout?.portrait;
     computeLayout(false); BIN.root.position.set(BIN.tgt.x, 0, BIN.tgt.z);
     if (G.rescue && BSTAGE.set && BSTAGE.set.visible && G.rescue.phase === 'play') { fitBinStageSet(); fillBinStageHeap(G.rescue); socPopulate(G.rescue.T); }
-    for (const p of G.pieces) if ((p.state === 'rack' || p.state === 'pant') && p.m) { p.wp.copy(p.spot); p.sc = G.rackScale; }
+    for(const p of G.pieces){
+      if(G.mode==='intro'&&p.run){
+        if(wasPortrait!==G.layout.portrait&&(p.state!=='run'||p.run.skid>=0||p.run.shift))rvRackShift(p);
+      }else if((p.state==='rack'||p.state==='pant')&&p.m){
+        p.wp.copy(p.spot);p.sc=G.rackScale;
+      }
+    }
     if (G.restartSweep) {
       for (const e of G.restartSweep.entries) if (!e.p.discarded) {
         if (e.onBoard) gridWorld(e.p, e.p.pos, e.from);
@@ -16700,7 +16707,7 @@ function startIntro(fromTitle) {
     const late = fromTitle === 'tower' ? 0.5 : 0, d0 = rand(0.0, 0.55) + late, Ta = rand(3.6, 4.6) + late;
     const trip = r() < 0.33 ? { at: Lc * rand(0.3, 0.6), dur: 0.72, t: -1 } : null;
     const v = Lc / (Ta - d0 - (trip ? trip.dur * 0.7 : 0));
-    p.run = { curve, L: Lc, v, d0, trip, dist: 0, skid: -1, skidFrom: 0, sepX: 0, sweat: r() < 0.45, lastStep: 0 };
+    p.run = { curve, L: Lc, v, d0, trip, dist: 0, skid: -1, skidFrom: 0, sepX: 0, minX: -Infinity, maxX: Infinity, sweat: r() < 0.45, lastStep: 0 };
     p.wp.copy(curve.points[0]); p.heading = 0; p.phase = r() * TAU; setMood(p, 'run');
     p.m.root.visible = true;
   }
@@ -16722,6 +16729,23 @@ function startIntro(fromTitle) {
 function binCue() { // the bin answers the stare: knocking if anything in it still moves
   if (BINS.items.some(it => binAge(it) <= 2)) { const t = G.time + 0.12; BINS.knockQ.push(t, t + rand(0.17, 0.24), t + rand(0.4, 0.5)); BINS.knockT = Math.max(BINS.knockT, 3); }
 }
+// A rotation can move the rack from below the tray to its right. Keep the safe
+// passage around the pile, then land on the new rack in one continuous hop.
+function rvRackShift(p){
+  const R=p.run,from=p.wp.clone(),distance=from.distanceTo(p.spot);
+  R.shift={from,scale:p.sc,heading:p.heading,t:0,dur:clamp(distance*.075,.25,.85),
+    lift:Math.min(1.35,distance*.2)};
+}
+function rvRackStep(p,dt){
+  const a=p.run.shift,k=clamp((a.t+=dt)/a.dur),u=smooth(k);
+  p.wp.lerpVectors(a.from,p.spot,u);
+  p.wp.y+=a.lift*Math.sin(k*Math.PI);
+  p.sc=lerp(a.scale,G.rackScale,u);
+  p.heading=a.heading*(1-u);
+  if(k<1)return;
+  p.run.shift=null;p.wp.copy(p.spot);p.sc=G.rackScale;
+  if(p.state==='run')arrive(p);
+}
 function updateRun(p, dt) {
   const R = p.run, t = G.modeT;
   if (t < R.d0) { placeRunner(p, 0, dt); return; }
@@ -16737,6 +16761,7 @@ function updateRun(p, dt) {
     if (k >= 1) { arrive(p); return; }
   }
   placeRunner(p, dt, dt);
+  if(R.skid===0&&!R.curve.points.at(-1).equals(p.spot))rvRackShift(p);
 }
 function placeRunner(p, adv, dt) {
   const R = p.run; const u = clamp(R.dist / R.L);
@@ -16744,8 +16769,16 @@ function placeRunner(p, adv, dt) {
   // The footwork and other runners can nudge a block sideways, never backwards.
   const weave = (R.skid < 0 && G.modeT > R.d0) ? Math.sin(G.time * 4.2 + p.seed * 3) * 0.16 * (1 - u * 0.8) : 0;
   const settle=R.skid<0?1:1-easeOut(R.skid/.5);
-  p.wp.set(pt.x + (tg.z*weave + R.sepX)*settle, 0, pt.z);
-  R.sepX *= Math.exp(-dt * 2.5);
+  const {side,low,high,start,dz}=R.curve.lane;
+  const i=clamp(Math.floor((pt.z-start)/dz),0,low.length-2),j=i+1;
+  const lo=Math.max(low[i],low[j]),hi=Math.min(high[i],high[j]);
+  const sway=tg.z*weave;
+  const prev=R.appliedX||0;
+  const off=side*clamp(side*(sway+clamp(R.sepX,prev-6*dt,prev+6*dt)),lo,hi);
+  R.appliedX=off-sway;
+  R.minX=(side>0?lo:-hi)-sway;R.maxX=(side>0?hi:-lo)-sway;
+  p.wp.set(pt.x+off*settle,0,pt.z);
+  R.sepX=(off-sway)*Math.exp(-dt*2.5);
   const want = Math.atan2(tg.x, tg.z) * (R.skid < 0 ? 1 : 1 - easeOut(R.skid / 0.5));
   p.heading = lerpAngle(p.heading, want, clamp(dt * 9));
   if (G.modeT >= R.d0) {
@@ -16772,7 +16805,12 @@ function separation(dt) {
     const dx = b.wp.x - a.wp.x, dz = b.wp.z - a.wp.z, d = Math.hypot(dx, dz) || 0.01, min = (ra + rb) * 0.92;
     if (d < min) {
       const push=(min-d)*.5*(Math.abs(dx)<.01 ? (a.spot.x<=b.spot.x?1:-1) : dx/d);
-      a.run.sepX-=push;b.run.sepX+=push;
+      // Give unused separation to the runner with space on its side.
+      const A=a.run,B=b.run;
+      const ax=clamp(A.sepX-push,A.minX,A.maxX)-A.sepX;
+      const bx=clamp(B.sepX+2*push+ax,B.minX,B.maxX)-B.sepX;
+      A.sepX=clamp(A.sepX+bx-2*push,A.minX,A.maxX);
+      B.sepX+=bx;
     }
   }
 }
@@ -20246,7 +20284,12 @@ function updateGame(dt) {
   if (G.mode === 'intro') {
     separation(dt);
     if (G.modeT > G.introCamAt && !G.introCamStarted) { G.introCamStarted = true; camMove(G.camGame, 3.55, smoother); }
-    let done = true; for (const p of G.pieces) { if (p.state === 'run') { updateRun(p, dt); done = false; } else if (p.state === 'pant' && p.pantT < 0.9) done = false; }
+    let done=true;
+    for(const p of G.pieces){
+      if(p.run?.shift){rvRackStep(p,dt);done=false}
+      else if(p.state==='run'){updateRun(p,dt);done=false}
+      else if(p.state==='pant'&&p.pantT<.9)done=false;
+    }
     if (done && G.introCamStarted && G.camT >= 1) { G.mode = 'play'; G.modeT = 0; document.body.classList.remove('cinema'); say(); controls(); cutUI(); if (G.cutsTotal && !cutKnown() && G.level>1) say('hint.cutIntro'); }
   } else if (G.mode === 'beat') updateBeat(dt);
   else if (G.mode === 'cleared') { if (G.modeT > 0.9 && BIN.open < 0.05 && !G.clearShown) showClear(); }
@@ -24107,34 +24150,35 @@ function hLandPending(rec){
   const J={kind:'land',phase:'fly',t:0,fly:new THREE.Group(),tray:new THREE.Group(),pieces:[],rec,stand:HEAP.phase==='stand',bodies:[]};
   hUpdateBounds();J.drop=hDropFrame(J);HEAP.job=J;hSettleNow();
 }
-/* Travel toward the rack in +Z. Keep the actual left and right silhouettes
-   of the debris, so an isolated piece near the tray doesn't push the whole
-   route out to the widest point of the pile. Static bodies are in pile space. */
 function rvRunEdges(){
+  // Keep disjoint spans in each strip. A gap between two heaps may be a lane.
   const rows=new Map(),lo=new PHYS.Vec3(),hi=new PHYS.Vec3();
-  function edge(z,left,right){
-    const row=rows.get(z);
-    if(row){row.left=Math.min(row.left,left);row.right=Math.max(row.right,right);}
-    else rows.set(z,{z,left,right});
+  function add(map,z,left,right){
+    let a=map.get(z);
+    if(!a){map.set(z,[left,right]);return}
+    let i=0;
+    while(i<a.length&&a[i+1]<left)i+=2;
+    let j=i;
+    while(j<a.length&&a[j]<=right){
+      left=Math.min(left,a[j]);right=Math.max(right,a[j+1]);j+=2;
+    }
+    if(j===i+2){a[i]=left;a[i+1]=right}
+    else a.splice(i,j-i,left,right);
   }
   for(const list of [HEAP.layers,HEAP.levels])for(const L of list){
     const b=L.body;
     if(!b)continue;
     if(!L.runEdges){
-      const ends=new Map();
+      const strips=new Map();
       for(let i=0;i<b.shapes.length;i++){
         b.shapes[i].calculateWorldAABB(b.shapeOffsets[i],b.shapeOrientations[i],lo,hi);
-        for(const z of [Math.floor(lo.z),Math.ceil(hi.z)]){
-          const pair=ends.get(z);
-          if(pair){pair[0]=Math.min(pair[0],lo.x);pair[1]=Math.max(pair[1],hi.x);}
-          else ends.set(z,[lo.x,hi.x]);
-        }
+        for(let z=Math.floor(lo.z);z<=Math.floor(hi.z);z++)add(strips,z,lo.x,hi.x);
       }
-      L.runEdges=ends;
+      L.runEdges=strips;
     }
-    for(const [z,[left,right]] of L.runEdges)edge(TOWER.Z+z,left,right);
+    for(const [z,a] of L.runEdges)for(let i=0;i<a.length;i+=2)add(rows,TOWER.Z+z,a[i],a[i+1]);
   }
-  return [...rows.values()];
+  return rows;
 }
 function rvRunRoute(p,edges){
   const sp=p.spot,half=G.layout.S/2,portrait=G.layout.portrait;
@@ -24143,46 +24187,102 @@ function rvRunRoute(p,edges){
   const x0=rand(.35,8)+Math.abs(sp.x)*.25;
   const pad=.5*Math.max(p.w,p.h)*p.sc+rand(.32,.77);
   const lane=half+pad;
-  const stops=[{z:start,x:x0},{z:sp.z,x:side*sp.x}];
-  for(const row of edges){
-    const x=(side<0?-row.left:row.right)+pad;
-    if(x<=0)continue;
-    stops.push({z:row.z-pad,x},{z:Math.min(row.z+pad,-half-1.25),x});
-  }
-  // Clear the near corner before turning in. A wide screen has its rack on the right.
-  stops.push({z:-half-1,x:lane});
+  const stops=[{z:start,x:x0},{z:sp.z,x:side*sp.x},{z:-half-1,x:lane}];
   if(portrait)stops.push({z:half+.26,x:lane});
-  // The outer hull has no detours into gaps between fallen boards.
-  const hull=[];
-  for(const pt of stops.sort((a,b)=>a.z-b.z||b.x-a.x)){
-    if(pt.z<start||pt.z>sp.z||hull.at(-1)?.z===pt.z)continue;
-    while(hull.length>=2){
-      const a=hull.at(-2),b=hull.at(-1);
-      if((b.x-a.x)*(pt.z-b.z)>(pt.x-b.x)*(b.z-a.z))break;
-      hull.pop();
+  // A tray-adjacent fragment leaves very little depth for the last turn.
+  const step=sp.z-(TOWER.Z+HEAP.bounds.z1)<3 ? .16 : .55;
+  const n=Math.ceil((sp.z-start)/step),dz=(sp.z-start)/n;
+  // Work in positive lane coordinates. Keep the same uniformly spaced Z knots
+  // for the empty-floor route and the outside route.
+  function path(){
+    const hull=[];
+    for(const pt of stops.sort((a,b)=>a.z-b.z||b.x-a.x)){
+      if(pt.z<start||pt.z>sp.z||hull.at(-1)?.z===pt.z)continue;
+      while(hull.length>=2){
+        const a=hull.at(-2),b=hull.at(-1);
+        if((b.x-a.x)*(pt.z-b.z)>(pt.x-b.x)*(b.z-a.z))break;
+        hull.pop();
+      }
+      hull.push(pt);
     }
-    hull.push(pt);
+    const pts=[];
+    let j=1;
+    for(let i=0;i<=n;i++){
+      const z=lerp(start,sp.z,i/n);
+      while(j<hull.length-1&&hull[j].z<z)j++;
+      const a=hull[j-1],b=hull[j];
+      pts.push(V3(lerp(a.x,b.x,(z-a.z)/(b.z-a.z)),0,z));
+    }
+    for(let pass=0;pass<5;pass++){
+      let prev=pts[0].x;
+      for(let i=1;i<n;i++){
+        const x=pts[i].x;
+        pts[i].x=(prev+2*x+pts[i+1].x)*.25;prev=x;
+      }
+    }
+    return pts;
   }
-  // Round the corners laterally only. Uniform Z spacing makes the spline's
-  // depth strictly increasing, including between its control points.
-  const n=Math.ceil((sp.z-start)/.55),pts=[];
-  let j=1;
+  // Sweep the corners of the running block, including the lean and the tumble.
+  // Limit lateral corrections on BOTH sides, even in a clear central passage.
+  const radius=Math.hypot(p.w*.5,p.h*.5,1.65)*1.12*p.sc+.08;
+  const low=new Float32Array(n+1).fill(-Infinity),high=new Float32Array(n+1).fill(Infinity);
+  let pts=path();
+  // Grow the path only around obstacles it actually meets. Check both walls
+  // again after smoothing. Cap the passes and use the outside edge as fallback.
+  const bands=[];
+  for(const [z,a] of edges){
+    const first=Math.max(0,Math.floor((z-radius-start)/dz));
+    const last=Math.min(n-1,Math.ceil((z+1+radius-start)/dz));
+    if(first>last)continue;
+    for(let k=0;k<a.length;k+=2){
+      const left=(side>0?a[k]:-a[k+1])-radius,right=(side>0?a[k+1]:-a[k])+radius;
+      bands.push({first,last,left,right,around:false});
+    }
+  }
+  for(let pass=0;pass<4;pass++){
+    let changed=false;
+    high.fill(Infinity);
+    for(const b of bands){
+      if(b.around)continue;
+      const {first,last,left,right}=b;
+      let outside=true,inside=true;
+      for(let i=first;i<=last;i++){
+        if(pts[i].x<right+.12)outside=false;
+        if(pts[i].x>left-.12)inside=false;
+      }
+      if(inside&&pass<3){
+        for(let i=first;i<=last;i++)high[i]=Math.min(high[i],left);
+        continue;
+      }
+      for(let i=first;i<=last;i++)low[i]=Math.max(low[i],right);
+      b.around=true;
+      if(outside)continue;
+      const x=right+.32;
+      stops.push({z:pts[first].z,x},{z:pts[last].z,x});
+      changed=true;
+    }
+    if(!changed)break;
+    pts=path();
+  }
   for(let i=0;i<=n;i++){
-    const z=lerp(start,sp.z,i/n);
-    while(j<hull.length-1&&hull[j].z<z)j++;
-    const a=hull[j-1],b=hull[j];
-    pts.push(V3(side*lerp(a.x,b.x,(z-a.z)/(b.z-a.z)),0,z));
+    const q=pts[i];
+    // Reserve the final approach for the rack, even if a stray shape's
+    // expanded box extends beyond the parking spot.
+    if(i<n)q.x=Math.max(q.x,low[i]+.08);
+    low[i]=Math.min(0,low[i]-q.x);high[i]=Math.max(0,high[i]-q.x);
+    q.x*=side;
   }
-  for(let pass=0;pass<5;pass++){
-    let prev=pts[0].x;
-    for(let i=1;i<n;i++){
-      const x=pts[i].x;
-      pts[i].x=(prev+2*x+pts[i+1].x)*.25;prev=x;
-    }
+  // Taper the available sideways motion before a corner, not on contact.
+  for(let i=1;i<=n;i++){
+    low[i]=Math.max(low[i],low[i-1]-dz*.64);high[i]=Math.min(high[i],high[i-1]+dz*.64);
+  }
+  for(let i=n-1;i>=0;i--){
+    low[i]=Math.max(low[i],low[i+1]-dz*.64);high[i]=Math.min(high[i],high[i+1]+dz*.64);
   }
   pts[n].copy(sp);
   const curve=new THREE.CatmullRomCurve3(pts,false,'catmullrom',.5);
   curve.arcLengthDivisions=Math.max(300,n*4);
+  curve.lane={side,low,high,start,dz};
   return curve;
 }
 
